@@ -9,20 +9,22 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace LiveCaptionsOverlay
 {
     internal sealed class CaptionWindow : Window
     {
-        private readonly TextBlock caption;
+        private readonly TextBox caption;
         private readonly TextBlock title;
-        private readonly ScrollViewer scroll;
         private readonly Button sourceButton;
         private readonly CaptionReader reader;
         private readonly OverlaySettings settings;
@@ -37,7 +39,8 @@ namespace LiveCaptionsOverlay
         private UiLabel emptyCaption = UiLabel.FindingCaptions;
         private bool launchPending;
         private bool hideWhenReady;
-        private bool hasCaption;
+        private string latestCaption;
+        private bool displayingCaption;
         private bool closed;
 
         public CaptionWindow(OverlaySettings settings, string settingsPath)
@@ -143,24 +146,46 @@ namespace LiveCaptionsOverlay
             SetButtonName(larger, UiLabel.LargerText);
             SetButtonName(close, UiLabel.CloseOverlay);
 
-            caption = new TextBlock
+            caption = new TextBox
             {
-                Margin = new Thickness(17, 12, 17, 12),
+                Padding = new Thickness(17, 12, 17, 12),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                IsReadOnly = true,
+                IsInactiveSelectionHighlightEnabled = true,
                 TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Text = ui.Get(emptyCaption)
             };
             AutomationProperties.SetAutomationId(caption, "OverlayCaption");
-            scroll = new ScrollViewer
+            ui.Bind(caption, AutomationProperties.NameProperty, UiLabel.Captions);
+            caption.ContextMenu = new ContextMenu
             {
-                Content = caption,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                PlacementTarget = caption,
+                CustomPopupPlacementCallback = (popupSize, targetSize, offset) => new[]
+                {
+                    new CustomPopupPlacement(new Point(6, 0), PopupPrimaryAxis.Horizontal),
+                    new CustomPopupPlacement(new Point(-popupSize.Width - 6, 0), PopupPrimaryAxis.Horizontal)
+                }
             };
-            scroll.SizeChanged += delegate { FollowTail(); };
+            caption.ContextMenuOpening += PositionCaptionMenu;
+            AddCaptionMenuItem(UiLabel.Copy, ApplicationCommands.Copy, "Ctrl+C");
+            AddCaptionMenuItem(UiLabel.SelectAll, ApplicationCommands.SelectAll, "Ctrl+A");
+            caption.SelectionChanged += delegate { ResumeCaptionUpdates(); };
+            caption.IsMouseCaptureWithinChanged += delegate { ResumeCaptionUpdates(); };
+            caption.SizeChanged += delegate { FollowTail(); };
+            caption.PreviewKeyDown += (sender, args) =>
+            {
+                if (args.Key == Key.Escape && caption.SelectionLength > 0)
+                {
+                    caption.Select(caption.SelectionStart, 0);
+                    args.Handled = true;
+                }
+            };
 
             var root = new DockPanel();
             root.Children.Add(toolbar);
-            root.Children.Add(scroll);
+            root.Children.Add(caption);
             Content = root;
             ApplyAppearance();
 
@@ -223,6 +248,27 @@ namespace LiveCaptionsOverlay
             ui.Bind(button, ToolTipProperty, label);
         }
 
+        private void AddCaptionMenuItem(UiLabel label, ICommand command, string shortcut)
+        {
+            var item = new MenuItem { Command = command, CommandTarget = caption, InputGestureText = shortcut };
+            ui.Bind(item, HeaderedItemsControl.HeaderProperty, label);
+            caption.ContextMenu.Items.Add(item);
+        }
+
+        private void PositionCaptionMenu(object sender, ContextMenuEventArgs args)
+        {
+            // WPF assigns the menu's Placement on open. The owner's placement takes precedence.
+            if (args.CursorLeft == -1)
+            {
+                ContextMenuService.SetPlacementRectangle(caption, Rect.Empty);
+                ContextMenuService.SetPlacement(caption, PlacementMode.Center);
+                return;
+            }
+
+            ContextMenuService.SetPlacementRectangle(caption, new Rect(Mouse.GetPosition(caption), new Size()));
+            ContextMenuService.SetPlacement(caption, PlacementMode.Custom);
+        }
+
         private void ResizeText(int amount)
         {
             settings.FontSize = Math.Max(OverlaySettings.MinFontSize,
@@ -234,7 +280,24 @@ namespace LiveCaptionsOverlay
 
         private void FollowTail()
         {
-            scroll.ScrollToEnd();
+            // Text replacement can bring the caret into view during WPF's next layout pass.
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (!closed && !CaptionSelectionInProgress)
+                    caption.ScrollToEnd();
+            }));
+        }
+
+        private bool CaptionSelectionInProgress
+        {
+            get { return caption.IsMouseCaptureWithin || caption.SelectionLength > 0; }
+        }
+
+        private void ResumeCaptionUpdates()
+        {
+            // Let the text box finish processing the selection or mouse release before replacing its text.
+            if (!CaptionSelectionInProgress)
+                Dispatcher.BeginInvoke(new Action(RefreshCaption));
         }
 
         private void ToggleSource()
@@ -546,7 +609,7 @@ namespace LiveCaptionsOverlay
         {
             Color color = OverlaySettings.ParseColor(settings.FontColor);
             color.A = (byte)Math.Round(255 * settings.FontOpacity / 100.0);
-            caption.Foreground = hasCaption ? new SolidColorBrush(color) : Foreground;
+            caption.Foreground = displayingCaption ? new SolidColorBrush(color) : Foreground;
         }
 
         private void OpenSettings()
@@ -566,12 +629,22 @@ namespace LiveCaptionsOverlay
         {
             sourceButton.Content = ui.Get(sourceAction);
             sourceButton.IsEnabled = !launchPending || sourceAction != UiLabel.OpenCaptionService;
-            if (!hasCaption)
-                DisplayCaption(ui.Get(emptyCaption));
+            RefreshCaption();
         }
 
-        private void DisplayCaption(string text)
+        private void RefreshCaption()
         {
+            if (closed || CaptionSelectionInProgress)
+                return;
+
+            bool isCaption = !string.IsNullOrEmpty(latestCaption);
+            if (displayingCaption != isCaption)
+            {
+                displayingCaption = isCaption;
+                ApplyTextColor();
+            }
+
+            string text = isCaption ? latestCaption : ui.Get(emptyCaption);
             if (caption.Text != text)
             {
                 caption.Text = text;
@@ -607,15 +680,8 @@ namespace LiveCaptionsOverlay
             else if (!launchPending)
                 emptyCaption = UiLabel.NoCaptionSource;
 
-            bool isCaption = !string.IsNullOrEmpty(text);
-            if (hasCaption != isCaption)
-            {
-                hasCaption = isCaption;
-                ApplyTextColor();
-            }
+            latestCaption = text;
             RefreshSourceLabels();
-            if (hasCaption)
-                DisplayCaption(text);
         }
     }
 }

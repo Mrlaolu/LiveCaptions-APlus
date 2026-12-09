@@ -8,6 +8,7 @@ namespace LiveCaptionsOverlay
     internal enum UiLabel
     {
         AppTitle, OpenCaptionService, ShowServiceWindow, HideServiceWindow, Settings, SmallerText, LargerText, CloseOverlay,
+        Copy, SelectAll,
         FindingCaptions, NoCaptionSource, WaitingForSpeech, FinishServiceSetup,
         StartupTitle, StartupExplanation, StartService, StartServicePending, StartServiceFailed, StartServiceTimedOut, OpenWindowsCaptionSettings, Later,
         SettingsTitle, Done, General, Language, AutoBackground, Captions, FontFamily, FontSize, TextColor, TextOpacity,
@@ -61,6 +62,8 @@ namespace LiveCaptionsOverlay
                 case UiLabel.SmallerText: return chinese ? "缩小字号" : "Decrease font size";
                 case UiLabel.LargerText: return chinese ? "放大字号" : "Increase font size";
                 case UiLabel.CloseOverlay: return chinese ? "关闭浮窗" : "Close overlay";
+                case UiLabel.Copy: return chinese ? "复制" : "Copy";
+                case UiLabel.SelectAll: return chinese ? "全选" : "Select all";
                 case UiLabel.FindingCaptions: return chinese ? "正在查找实时字幕服务…" : "Looking for the Live Captions service…";
                 case UiLabel.NoCaptionSource:
                     return chinese ? "打开实时字幕服务后，这里会显示识别结果。" : "Start the Live Captions service to show its captions here.";
