@@ -38,6 +38,8 @@ namespace LiveCaptionsOverlay
             var previousWindow = IntPtr.Zero;
             var previousMinimized = false;
             var previouslyReady = false;
+            var transcript = new CaptionTranscript();
+            var transcriptWindow = IntPtr.Zero;
             string previousRaw = null;
             string previousText = null;
             AutomationElement element = null;
@@ -51,7 +53,13 @@ namespace LiveCaptionsOverlay
 
                 bool ready;
                 string raw = ReadText(window, ref element, out ready);
-                string text = raw == previousRaw ? previousText : Reflow(raw);
+                if (!string.IsNullOrEmpty(raw) && (raw != previousRaw || window != transcriptWindow))
+                {
+                    transcript.AddSnapshot(Reflow(raw), window != transcriptWindow);
+                    transcriptWindow = window;
+                }
+
+                string text = transcript.Text;
                 if (window != previousWindow || isMinimized != previousMinimized
                     || ready != previouslyReady || text != previousText)
                 {

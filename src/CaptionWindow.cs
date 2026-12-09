@@ -152,6 +152,7 @@ namespace LiveCaptionsOverlay
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 IsReadOnly = true,
+                IsUndoEnabled = false,
                 IsInactiveSelectionHighlightEnabled = true,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -173,7 +174,7 @@ namespace LiveCaptionsOverlay
             AddCaptionMenuItem(UiLabel.SelectAll, ApplicationCommands.SelectAll, "Ctrl+A");
             caption.SelectionChanged += delegate { ResumeCaptionUpdates(); };
             caption.IsMouseCaptureWithinChanged += delegate { ResumeCaptionUpdates(); };
-            caption.SizeChanged += delegate { FollowTail(); };
+            caption.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(CaptionViewportChanged));
             caption.PreviewKeyDown += (sender, args) =>
             {
                 if (args.Key == Key.Escape && caption.SelectionLength > 0)
@@ -278,14 +279,41 @@ namespace LiveCaptionsOverlay
                 settingsWindow.SyncFontSize();
         }
 
-        private void FollowTail()
+        private void CaptionViewportChanged(object sender, ScrollChangedEventArgs args)
         {
-            // Text replacement can bring the caret into view during WPF's next layout pass.
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-            {
-                if (!closed && !CaptionSelectionInProgress)
-                    caption.ScrollToEnd();
-            }));
+            if (args.ViewportWidthChange == 0 && args.ViewportHeightChange == 0)
+                return;
+
+            double previousOffset = args.VerticalOffset - args.VerticalChange;
+            double previousViewport = args.ViewportHeight - args.ViewportHeightChange;
+            double previousExtent = args.ExtentHeight - args.ExtentHeightChange;
+            if (previousOffset + previousViewport >= previousExtent - 1)
+                RestoreCaptionScroll(null);
+        }
+
+        private double? GetCaptionReadingOffset()
+        {
+            double offset = caption.VerticalOffset;
+            return offset + caption.ViewportHeight >= caption.ExtentHeight - 1 ? (double?)null : offset;
+        }
+
+        private void RestoreCaptionScroll(double? readingOffset)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => ScrollCaption(readingOffset)));
+        }
+
+        private void ScrollCaption(double? readingOffset)
+        {
+            if (closed || CaptionSelectionInProgress)
+                return;
+
+            if (readingOffset.HasValue)
+                caption.ScrollToVerticalOffset(readingOffset.Value);
+            else
+                caption.ScrollToEnd();
+
+            // Apply the queued scroll before WPF paints the updated text.
+            caption.UpdateLayout();
         }
 
         private bool CaptionSelectionInProgress
@@ -590,6 +618,7 @@ namespace LiveCaptionsOverlay
 
         internal void ApplyAppearance()
         {
+            double? readingOffset = GetCaptionReadingOffset();
             Color surface = OverlaySettings.ParseColor(settings.BackgroundColor);
             // A one-alpha background leaves the window draggable at 0% without a visible fill.
             surface.A = (byte)Math.Max(1, Math.Round(255 * settings.BackgroundOpacity / 100.0));
@@ -602,7 +631,7 @@ namespace LiveCaptionsOverlay
             caption.FontFamily = new FontFamily(settings.FontName);
             caption.FontSize = settings.FontSize;
             ApplyTextColor();
-            FollowTail();
+            RestoreCaptionScroll(readingOffset);
         }
 
         private void ApplyTextColor()
@@ -645,11 +674,42 @@ namespace LiveCaptionsOverlay
             }
 
             string text = isCaption ? latestCaption : ui.Get(emptyCaption);
-            if (caption.Text != text)
+            string previous = caption.Text;
+            if (text == previous)
+                return;
+
+            double? readingOffset = GetCaptionReadingOffset();
+            int retained = CaptionTranscript.CommonPrefixLength(previous, 0, text);
+            if (retained == previous.Length)
             {
-                caption.Text = text;
-                FollowTail();
+                caption.AppendText(text.Substring(retained));
             }
+            else
+            {
+                // WPF brings a moved caret into view later. Keep it within the intended viewport.
+                int caret = text.Length;
+                if (readingOffset.HasValue)
+                {
+                    var readingPoint = new Point(caption.Padding.Left, caption.Padding.Top + caption.FontSize);
+                    caret = Math.Max(0, caption.GetCharacterIndexFromPoint(readingPoint, true));
+                    caret = Math.Min(caret, text.Length);
+                }
+                if (retained > 0 && (char.IsHighSurrogate(previous[retained - 1]) || previous[retained - 1] == '\r'))
+                    retained--;
+
+                caption.BeginChange();
+                try
+                {
+                    caption.Select(retained, previous.Length - retained);
+                    caption.SelectedText = text.Substring(retained);
+                    caption.CaretIndex = caret;
+                }
+                finally
+                {
+                    caption.EndChange();
+                }
+            }
+            ScrollCaption(readingOffset);
         }
 
         internal bool SaveSettings()

@@ -10,7 +10,7 @@ Live Captions A+ displays the output of Windows Live Captions in a separate, alw
 - **Appearance controls** for the font, text size, color and opacity, plus the window background, width and height.
 - **Background mode** starts Windows Live Captions and minimizes its window once it is ready. Choose **Show service window** to access the original window or change the recognition language.
 - **English and Simplified Chinese UI**. The default is Simplified Chinese. Switch it under **Settings → Interface language**. Windows controls the recognition language separately.
-- **Local processing**. The overlay reads existing captions through Windows UI Automation. It does not upload audio or captions or retain transcript history.
+- **Local processing**. The overlay reads existing captions through Windows UI Automation and does not upload audio or captions. It keeps up to about 32,000 recent characters in memory until you close the overlay.
 
 ## Download and run
 
@@ -20,6 +20,7 @@ Requires Windows 11 x64 version 22H2 or later with the built-in Windows Live Cap
 2. Run `LiveCaptionsAPlus.exe`. If Live Captions is off, select **Start service**.
 3. Drag a window edge to resize. Open **Settings** to change the appearance, then select **Done** to save.
 4. Drag to select captions, then press `Ctrl+C` or right-click and choose **Copy**. Press `Ctrl+A` to select all current caption text. The context menu opens to the right of the pointer when there is room. The display pauses during selection. Click in the caption area or press `Esc` to clear the selection and show the latest captions.
+5. Use the mouse wheel or scrollbar to read earlier captions when the text is taller than the overlay. The overlay keeps captions it has already received when older text rolls out of the Windows window. Updates preserve your scroll position while you read. Scroll back to the bottom to follow new captions again.
 
 ## Build from source
 
