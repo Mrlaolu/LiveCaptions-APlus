@@ -1,0 +1,10 @@
+/dist/
+/legacy/
+/LiveCaptionsAPlus.exe
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.log
+settings.xml
